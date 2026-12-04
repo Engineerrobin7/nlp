@@ -1,7 +1,7 @@
 """
 Text preprocessor module for Threat Classifier (Role 2).
 Handles whitespace, Devanagari, Hinglish normalization, obfuscation detection,
-character elongation, urgency signal extraction, and prompt-injection defense while preserving raw text.
+character elongation, entity extraction, urgency signal extraction, and prompt-injection defense while preserving raw text.
 """
 
 import re
@@ -76,6 +76,26 @@ def normalize_whitespace_and_unicode(text: str) -> str:
     cleaned = re.sub(r"[ \t]+", " ", cleaned)
     cleaned = re.sub(r"\n+", " ", cleaned)
     return cleaned.strip()
+
+
+def extract_entities(text: str) -> Dict[str, List[str]]:
+    """
+    Extract structured entities from input text: URLs, phone numbers, UPI handles, and currency amounts.
+    """
+    if not text:
+        return {"urls": [], "phone_numbers": [], "upi_handles": [], "amounts": []}
+
+    urls = re.findall(r"https?://[^\s]+|www\.[^\s]+|bit\.ly/[^\s]+", text, flags=re.IGNORECASE)
+    phones = re.findall(r"(?:\+91[\s-]*)?[6-9]\d{9}", text)
+    upi = re.findall(r"[a-zA-Z0-9.\-_]+@(upicard|upi|ybl|axl|paytm|ibl|sbi|hdfcbank|icici)", text, flags=re.IGNORECASE)
+    amounts = re.findall(r"(?:Rs\.?|₹|\$|EUR|BTC|Bitcoin|rupees)\s*[\d,]+(?:\.\d+)?", text, flags=re.IGNORECASE)
+
+    return {
+        "urls": sorted(list(set(urls))),
+        "phone_numbers": sorted(list(set(phones))),
+        "upi_handles": sorted(list(set(upi))),
+        "amounts": sorted(list(set(amounts)))
+    }
 
 
 def detect_obfuscation(text: str) -> Dict[str, Any]:
@@ -182,7 +202,7 @@ def detect_and_sanitize_prompt_injection(text: str) -> Tuple[str, bool, List[str
 def preprocess(raw_text: str) -> Dict[str, Any]:
     """
     Full preprocessing pipeline for incoming threat analysis.
-    Preserves raw_text untouched while returning normalized, deobfuscated text and flags.
+    Preserves raw_text untouched while returning normalized, deobfuscated text, extracted entities, and flags.
     """
     if raw_text is None:
         raw_text = ""
@@ -199,6 +219,9 @@ def preprocess(raw_text: str) -> Dict[str, Any]:
     # Step 4: Urgency signal detection
     urgency_info = detect_urgency(obfuscation_info["deobfuscated_text"])
 
+    # Step 5: Entity extraction
+    entities = extract_entities(obfuscation_info["deobfuscated_text"])
+
     return {
         "raw_text": raw_text,
         "cleaned_text": cleaned,
@@ -208,5 +231,6 @@ def preprocess(raw_text: str) -> Dict[str, Any]:
         "urgency_detected": urgency_info["urgency_detected"],
         "urgency_triggers": urgency_info["urgency_triggers"],
         "prompt_injection_detected": injection_detected,
-        "prompt_injection_patterns": injection_patterns
+        "prompt_injection_patterns": injection_patterns,
+        "extracted_entities": entities
     }
