@@ -4,7 +4,7 @@ Exposes `classify_threat(text: str, context: dict | None = None) -> dict`.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 
 from .config.settings import Config
 from .labels import get_category, is_critical_category
@@ -18,6 +18,17 @@ logger = logging.getLogger(__name__)
 # Cached model backend instances
 _rule_classifier = None
 _zero_shot_classifier = None
+
+
+def _normalize_url_flags(url_flags: Any) -> List[str]:
+    """Helper to convert url_flags input safely into a list of strings."""
+    if url_flags is None:
+        return []
+    if isinstance(url_flags, str):
+        return [url_flags]
+    if isinstance(url_flags, (list, set, tuple)):
+        return [str(f) for f in url_flags if f is not None]
+    return []
 
 
 def _get_classifier_instance():
@@ -55,6 +66,8 @@ def classify_threat(text: str, context: Optional[Dict[str, Any]] = None) -> Dict
     safe_context = context if isinstance(context, dict) else {}
     raw_text = "" if text is None else str(text)
 
+    url_flags = _normalize_url_flags(safe_context.get("url_flags"))
+
     # Step 1: Preprocess input text while preserving raw_text
     preprocessed = preprocess(raw_text)
     cleaned_text = preprocessed["cleaned_text"]
@@ -85,8 +98,8 @@ def classify_threat(text: str, context: Optional[Dict[str, Any]] = None) -> Dict
                 "obfuscation_types": [],
                 "urgency_detected": False,
                 "prompt_injection_detected": False,
-                "source_type": safe_context.get("source_type", "unknown"),
-                "context_url_flags": safe_context.get("url_flags", [])
+                "source_type": str(safe_context.get("source_type", "unknown")),
+                "context_url_flags": url_flags
             }
         }
 
@@ -99,7 +112,7 @@ def classify_threat(text: str, context: Optional[Dict[str, Any]] = None) -> Dict
     )
 
     category_id = pred_result["primary_category"]
-    confidence = pred_result["confidence"]
+    confidence = round(float(pred_result["confidence"]), 3)
     backend_used = pred_result["backend_used"]
     matched_kws = pred_result.get("matched_keywords", {}).get(category_id, [])
 
@@ -124,7 +137,7 @@ def classify_threat(text: str, context: Optional[Dict[str, Any]] = None) -> Dict
         text=cleaned_text,
         category_id=category_id,
         confidence=confidence,
-        url_flags=safe_context.get("url_flags", []),
+        url_flags=url_flags,
         matched_keywords=matched_kws,
         urgency_triggers=preprocessed["urgency_triggers"],
         obfuscation_types=preprocessed["obfuscation_types"],
@@ -152,7 +165,7 @@ def classify_threat(text: str, context: Optional[Dict[str, Any]] = None) -> Dict
             "obfuscation_types": preprocessed["obfuscation_types"],
             "urgency_detected": preprocessed["urgency_detected"],
             "prompt_injection_detected": preprocessed["prompt_injection_detected"],
-            "source_type": safe_context.get("source_type", "unknown"),
-            "context_url_flags": safe_context.get("url_flags", [])
+            "source_type": str(safe_context.get("source_type", "unknown")),
+            "context_url_flags": url_flags
         }
     }
