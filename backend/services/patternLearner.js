@@ -1,11 +1,10 @@
-const mongoose = require('mongoose');
-const Threat = require('../models/Threat');
-const User = require('../models/User');
+const { db } = require('../db/mysql');
+const { v4: uuidv4 } = require('uuid');
 
 class PatternLearner {
   constructor() {
-    this.learningRate = 0.1; // How quickly patterns are updated
-    this.minSamplesForPattern = 5; // Minimum reports to establish pattern
+    this.learningRate = 0.1;
+    this.minSamplesForPattern = 5;
   }
 
   /**
@@ -34,7 +33,7 @@ class PatternLearner {
       await this.maybeAdjustClassifierWeights(features, correctSeverity);
 
       // 5. Log the learning event
-      console.log('🧠 Pattern learned:', {
+      console.log('Pattern learned:', {
         userId,
         features,
         correctedCategory: correctSeverity,
@@ -100,16 +99,24 @@ class PatternLearner {
    */
   async updateUserThreatHistory(userId, threatData) {
     try {
-      const user = await User.findById(userId);
+      const user = await db.findUserById(userId);
       if (!user) throw new Error('User not found');
 
-      user.threatHistory.push({
-        ...threatData,
-        reportedAt: new Date(),
-        verified: false,
+      // Store in threats table as a learning record
+      await db.createThreat({
+        user_id: userId,
+        category: threatData.actualCategory || 'unknown_threat',
+        severity: threatData.correctSeverity || 'info',
+        confidence: 1.0, // User report is 100% confident
+        raw_text: threatData.text,
+        metadata: {
+          ...threatData,
+          source: 'user_report',
+          is_user_report: true,
+          reported_at: new Date(),
+        },
       });
 
-      await user.save();
       return user;
     } catch (error) {
       throw error;
@@ -121,11 +128,7 @@ class PatternLearner {
    */
   async updatePatternCounts(features, correctSeverity, isNewReport) {
     try {
-      // Find or create pattern document
-      // In production: this would update a dedicated Patterns collection
-      // For now: aggregate from threat history
-
-      // Key patterns to track
+      // Key patterns to track - stored as threats with metadata
       const patternUpdates = {
         [features.language]: (await this.getPatternCount(features.language) || 0) + 1,
         ['urgency_present']: (await this.getPatternCount('urgency_present') || 0) + (features.urgency ? 1 : 0),
@@ -152,13 +155,46 @@ class PatternLearner {
    */
   async getPatternCount(patternKey) {
     try {
-      // This would query a Patterns collection in production
-      // For now return mock data based on existing threat history
-      const threatCount = await Threat.countDocuments({
-        severity: patternKey === 'obfuscation_detected' ? 'high' : 'info',
-      });
-      return patternCount > 0 ? threatCount : undefined;
+      // Query MySQL for pattern counts
+      // We can use the threats table to get counts based on metadata
+      if (patternKey.startsWith('keyword_')) {
+        const keyword = patternKey.replace('keyword_', '').replace('_count', '');
+        const [rows] = await db.query(
+          `SELECT COUNT(*) as count FROM threats
+           WHERE JSON_EXTRACT(metadata, '$.keywords') LIKE ?`,
+          [`%${keyword}%`]
+        );
+        return rows[0].count;
+      }
+
+      if (patternKey === 'urgency_present') {
+        const [rows] = await db.query(
+          `SELECT COUNT(*) as count FROM threats
+           WHERE JSON_EXTRACT(metadata, '$.urgency') = true`
+        );
+        return rows[0].count;
+      }
+
+      if (patternKey === 'obfuscation_detected') {
+        const [rows] = await db.query(
+          `SELECT COUNT(*) as count FROM threats
+           WHERE JSON_EXTRACT(metadata, '$.obfuscation') = true`
+        );
+        return rows[0].count;
+      }
+
+      if (['hinglish', 'hindi', 'english', 'unknown'].includes(patternKey)) {
+        const [rows] = await db.query(
+          `SELECT COUNT(*) as count FROM threats
+           WHERE JSON_EXTRACT(metadata, '$.language') = ?`,
+          [patternKey]
+        );
+        return rows[0].count;
+      }
+
+      return 0;
     } catch (error) {
+      console.error('Get pattern count error:', error.message);
       return 0;
     }
   }
@@ -177,7 +213,7 @@ class PatternLearner {
     const adjustmentNeeded = features.urgency && features.obfuscation;
 
     if (adjustmentNeeded) {
-      console.log('⚙️ Potential classifier weight adjustment needed');
+      console.log('Potential classifier weight adjustment needed');
       console.log('   - Urgency + obfuscation detected together');
       console.log('   - May need to increase fraud_fraud category weight');
     }
@@ -190,16 +226,14 @@ class PatternLearner {
    */
   async getLearningStats() {
     try {
-      const totalReports = await new Promise((resolve) =>
-        Threat.countDocuments({}, (err, count) => resolve(count || 0))
-      );
+      const [totalResult] = await db.query('SELECT COUNT(*) as count FROM threats');
+      const totalReports = totalResult[0]?.count || 0;
 
-      const recentReports = await new Promise((resolve) =>
-        Threat.countDocuments(
-          { reportedAt: { $gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } },
-          (err, count) => resolve(count || 0)
-        )
+      const [recentResult] = await db.query(
+        `SELECT COUNT(*) as count FROM threats
+         WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)`
       );
+      const recentReports = recentResult[0]?.count || 0;
 
       return {
         totalUserReports: totalReports,

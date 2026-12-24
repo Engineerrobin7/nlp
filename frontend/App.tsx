@@ -6,6 +6,9 @@ import { ThreatCard } from './src/components/ThreatCard';
 import { ActionButton } from './src/components/ActionButton';
 import { ScanButton } from './src/components/ScanButton';
 import { CallAnalyzerComponent } from './src/components/CallAnalyzer';
+import { EmailScanner } from './src/components/EmailScanner';
+import { DeepfakeScanner } from './src/components/DeepfakeScanner';
+import { ChatScanner } from './src/components/ChatScanner';
 import { useAuth } from './src/context/AuthContext';
 import axios from 'axios';
 
@@ -59,13 +62,37 @@ function HomeScreen({ navigation }) {
         >
           <Text style={styles.scanText}>Scan Threat</Text>
         </ScanButton>
-        <ActionButton
-          onPress={() => navigation.navigate('CallAnalysis')}
-          variant="secondary"
-          style={{ marginLeft: 12, marginRight: 12, width: '48%' }}
-        >
-          <Text style={{ fontSize: 12 }}>Call Analysis</Text>
-        </ActionButton>
+
+        <View style={styles.featureGrid}>
+          <ActionButton
+            onPress={() => navigation.navigate('EmailScanner')}
+            variant="secondary"
+            style={{ width: '48%' }}
+          >
+            <Text style={{ fontSize: 12 }}>📧 Email Scanner</Text>
+          </ActionButton>
+          <ActionButton
+            onPress={() => navigation.navigate('DeepfakeScanner')}
+            variant="secondary"
+            style={{ width: '48%' }}
+          >
+            <Text style={{ fontSize: 12 }}>🎭 Deepfake Scan</Text>
+          </ActionButton>
+          <ActionButton
+            onPress={() => navigation.navigate('ChatScanner')}
+            variant="secondary"
+            style={{ width: '48%' }}
+          >
+            <Text style={{ fontSize: 12 }}>💬 Chat Security</Text>
+          </ActionButton>
+          <ActionButton
+            onPress={() => navigation.navigate('CallAnalysis')}
+            variant="secondary"
+            style={{ width: '48%' }}
+          >
+            <Text style={{ fontSize: 12 }}>📞 Call Analysis</Text>
+          </ActionButton>
+        </View>
       </View>
 
       {threatHistory.length > 0 && (
@@ -203,6 +230,9 @@ export default function App() {
         <Stack.Screen name="Classification" component={ClassificationScreen} />
         <Stack.Screen name="Details" component={DetailsScreen} />
         <Stack.Screen name="CallAnalysis" component={CallAnalyzerComponent} />
+        <Stack.Screen name="EmailScanner" component={EmailScanner} />
+        <Stack.Screen name="DeepfakeScanner" component={DeepfakeScanner} />
+        <Stack.Screen name="ChatScanner" component={ChatScanner} />
 
         {/* Auth Screens would be rendered based on auth state */}
       </Stack.Navigator>
@@ -319,5 +349,12 @@ const styles = StyleSheet.create({
   },
   recentSection: {
     marginBottom: 20,
+  },
+  featureGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    paddingHorizontal: 4,
   },
 });

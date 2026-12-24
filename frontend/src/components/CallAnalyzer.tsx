@@ -48,8 +48,10 @@ export const CallAnalyzerComponent: React.FC<{
         duration: 10, // seconds
       }));
 
+      const API_BASE = __DEV__ ? 'http://10.0.2.2:5002/api/v1' : 'https://your-production-api.com/api/v1';
+
       const response = await axios.post(
-        'http://localhost:5000/api/v1/calls/analyze',
+        `${API_BASE}/calls/analyze`,
         formData,
         {
           headers: {

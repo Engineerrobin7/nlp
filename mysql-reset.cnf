@@ -1,0 +1,4 @@
+[mysqld]
+skip-grant-tables
+skip-networking
+datadir=C:/ProgramData/MySQL/MySQL Server 9.5/Data

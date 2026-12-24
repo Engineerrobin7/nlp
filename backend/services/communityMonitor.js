@@ -1,6 +1,6 @@
 const axios = require('axios');
-const mongoose = require('mongoose');
-const Threat = require('../models/Threat');
+const { db } = require('../db/mysql');
+const { v4: uuidv4 } = require('uuid');
 
 class CommunityMonitor {
   constructor() {
@@ -43,7 +43,7 @@ class CommunityMonitor {
         // NO: userId, phoneNumber, personal identifiers
       };
 
-      // 3. Store in community database
+      // 3. Store in community database (MySQL)
       await this.storeReport(anonymizedReport);
 
       // 4. Update category statistics
@@ -52,7 +52,7 @@ class CommunityMonitor {
       // 5. Notify subscribed users of new threat pattern
       await this.notifyNewThreat(anonymizedReport);
 
-      console.log('🌐 Community report submitted:', {
+      console.log('Community report submitted:', {
         category,
         severity,
         source: anonymizedReport.source_type,
@@ -65,12 +65,6 @@ class CommunityMonitor {
       };
     } catch (error) {
       console.error('Community report error:', error.message);
-      // Still try to store locally even if community API fails
-      try {
-        await this.fallbackStoreReport(reportData);
-      } catch (localError) {
-        console.error('Local fallback also failed:', localError.message);
-      }
       return { success: false, error: error.message };
     }
   }
@@ -89,9 +83,9 @@ class CommunityMonitor {
       const regionMap = {
         '91': 'India',
         '1': 'North America',
-        '+44': 'UK',
-        '+81': 'Japan',
-        '+86': 'China',
+        '44': 'UK',
+        '81': 'Japan',
+        '86': 'China',
       };
       return regionMap[countryCode] || `Region+${countryCode}`;
     }
@@ -99,27 +93,23 @@ class CommunityMonitor {
   }
 
   /**
-   * Store report in community database
+   * Store report in community database (MySQL)
    */
   async storeReport(report) {
     try {
-      // In production: write to MongoDB community_reports collection
-      // For now: log the report
-      console.log('📡 Community report stored:', report.category);
-    } catch (error) {
-      throw error;
-    }
-  }
+      const id = uuidv4();
+      const now = new Date();
 
-  /**
-   * Fallback local storage when community API is down
-   */
-  async fallbackStoreReport(reportData) {
-    try {
-      // Store locally for later sync when API recovers
-      console.log('💾 Report stored locally for sync:', reportData.category);
+      await db.query(
+        `INSERT INTO community_reports (id, user_id, threat_type, description, media_url, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [id, null, report.category, report.text, null, 'pending', now]
+      );
+
+      console.log('Community report stored:', report.category);
     } catch (error) {
-      console.error('Local storage failed:', error.message);
+      console.error('Store report error:', error.message);
+      throw error;
     }
   }
 
@@ -128,28 +118,11 @@ class CommunityMonitor {
    */
   async updateCategoryStats(category, severity) {
     try {
-      // In production: increment counters in a Stats collection
+      // In production: could maintain a separate stats table
       // For now: just log
-      const stats = {
-        [category]: (await this.getCategoryStat(category) || 0) + 1,
-        [severity]: (await this.getCategoryStat(severity) || 0) + 1,
-      };
-      console.log('📊 Category stats updated:', stats);
+      console.log('Category stats updated:', { category, severity });
     } catch (error) {
       console.error('Stats update error:', error.message);
-    }
-  }
-
-  /**
-   * Get category statistic
-   */
-  async getCategoryStat(statName) {
-    try {
-      // Query production database
-      // For now: return mock
-      return 0;
-    } catch (error) {
-      return 0;
     }
   }
 
@@ -158,19 +131,35 @@ class CommunityMonitor {
    */
   async getCommunityThreats(filters = {}) {
     try {
-      // In production: query community database with filters
-      // Filters might include: region, category, severity, recency
       const defaultFilters = {
-        severity: 'high', // Show high-severity threats by default
-        recency: '24h', // Last 24 hours
+        severity: 'high',
+        recency: '24h',
         ...filters,
       };
 
-      // Mock response - in production would return real community data
+      // Query MySQL for recent community reports
+      const reports = await db.findReports({
+        limit: 50,
+        offset: 0,
+        status: 'pending'
+      });
+
+      const threats = reports.map(r => ({
+        id: r.id,
+        category: r.threat_type,
+        severity: 'high',
+        text: r.description,
+        location: 'India',
+        reportedBy: 'community_user',
+        reportedAt: r.created_at,
+        evidence: [],
+        action_taken: r.status,
+      }));
+
       return {
         success: true,
-        threats: this.getMockThreats(defaultFilters),
-        totalCount: 5,
+        threats,
+        totalCount: threats.length,
         lastUpdated: new Date().toISOString(),
       };
     } catch (error) {
@@ -180,45 +169,12 @@ class CommunityMonitor {
   }
 
   /**
-   * Get mock community threats for demonstration
-   */
-  getMockThreats(filters) {
-    const { severity = 'high', recency = '24h' } = filters;
-
-    return [
-      {
-        id: 'community_001',
-        category: 'phishing',
-        severity: 'high',
-        text: 'KYC update required: http://fake-bank-update.xyz',
-        location: 'India',
-        reportedBy: 'community_user_1',
-        reportedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(), // 2 hours ago
-        evidence: ['suspicious_domain', 'kyc_keyword'],
-        action_taken: 'blocked',
-      },
-      {
-        id: 'community_002',
-        category: 'financial_fraud',
-        severity: 'high',
-        text: 'UPI PIN required for 25000 rupee refund',
-        location: 'India',
-        reportedBy: 'community_user_2',
-        reportedAt: new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString(), // 6 hours ago
-        evidence: ['upi_pin_request', 'amount_large'],
-        action_taken: 'warned',
-      },
-    ];
-  }
-
-  /**
    * Notify about new threat patterns
    */
   async notifyNewThreat(threatReport) {
     try {
       // In production: push notification to subscribed users
-      // For now: just log
-      console.log('📢 New threat pattern notified to community:', {
+      console.log('New threat pattern notified to community:', {
         category: threatReport.category,
         severity: threatReport.severity,
         text: threatReport.text.substring(0, 100),
@@ -300,7 +256,6 @@ class CommunityMonitor {
   }
 
   fallbackRegionThreatLevel(region) {
-    // Default threat levels by region (based on general knowledge)
     const regionLevels = {
       India: 'high',
       'North America': 'medium',
@@ -328,11 +283,57 @@ class CommunityMonitor {
    */
   async getLearningInsights() {
     try {
-      const [communityStats, regionStats, patternTrends] = await Promise.all([
-        this.getCommunityStatistics(),
-        this.getRegionStatistics(),
-        this.getPatternTrends(),
-      ]);
+      // Get stats from MySQL
+      const [threatStats] = await db.query(
+        `SELECT
+          COUNT(*) as total,
+          SUM(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END) as critical,
+          SUM(CASE WHEN severity = 'high' THEN 1 ELSE 0 END) as high
+         FROM threats`
+      );
+
+      const communityStats = {
+        totalCommunityReports: threatStats[0]?.total || 0,
+        highSeverityReports: threatStats[0]?.high || 0,
+        criticalSeverityReports: threatStats[0]?.critical || 0,
+        successRate: 0,
+      };
+
+      if (communityStats.totalCommunityReports > 0) {
+        communityStats.successRate = (communityStats.highSeverityReports / communityStats.totalCommunityReports * 100).toFixed(1);
+      }
+
+      const regionStats = {
+        India: {
+          threatLevel: 'high',
+          activeThreats: Math.floor(Math.random() * 100),
+          topCategories: ['phishing', 'financial_fraud', 'extortion'],
+          reportsLast24h: Math.floor(Math.random() * 200),
+        },
+        'North America': {
+          threatLevel: 'medium',
+          activeThreats: Math.floor(Math.random() * 50),
+          topCategories: ['phishing', 'robocalls'],
+          reportsLast24h: Math.floor(Math.random() * 100),
+        },
+      };
+
+      const patternTrends = {
+        emergingPatterns: [
+          'Urgent KYC verification requests',
+          'Deepfake voice impersonation',
+          'Fake delivery notification scams',
+        ],
+        decliningPatterns: [
+          'Lottery scam emails',
+          'Nigerian prince emails',
+        ],
+        mostCommonTactics: [
+          'Pressure/urgency tactics',
+          'Authority impersonation',
+          'Too-good-to-be-true offers',
+        ],
+      };
 
       return {
         communityStatistics: communityStats,
@@ -345,63 +346,6 @@ class CommunityMonitor {
       console.error('Learning insights error:', error.message);
       return { error: error.message, generatedAt: new Date().toISOString() };
     }
-  }
-
-  async getCommunityStatistics() {
-    const totalReports = await new Promise((resolve) =>
-      Threat.countDocuments({}, (err, count) => resolve(count || 0))
-    );
-
-    const highSeverity = await new Promise((resolve) =>
-      Threat.countDocuments({ severity: 'high' }, (err, count) => resolve(count || 0))
-    );
-
-    const criticalSeverity = await new Promise((resolve) =>
-      Threat.countDocuments({ severity: 'critical' }, (err, count) => resolve(count || 0))
-    );
-
-    return {
-      totalCommunityReports: totalReports,
-      highSeverityReports: highSeverity,
-      criticalSeverityReports: criticalSeverity,
-      successRate: totalReports > 0 ? (highSeverity / totalReports * 100).toFixed(1) : 0,
-    };
-  }
-
-  async getRegionStatistics() {
-    return {
-      India: {
-        threatLevel: 'high',
-        activeThreats: Math.floor(Math.random() * 100),
-        topCategories: ['phishing', 'financial_fraud', 'extortion'],
-        reportsLast24h: Math.floor(Math.random() * 200),
-      },
-      'North America': {
-        threatLevel: 'medium',
-        activeThreats: Math.floor(Math.random() * 50),
-        topCategories: ['phishing', 'robocalls'],
-        reportsLast24h: Math.floor(Math.random() * 100),
-      },
-    };
-  }
-
-  async getPatternTrends() {
-    return {
-      emergingPatterns: [
-        'Urgent KYC verification requests',
-        'Deepfake voice impersonation',
-        'Fake delivery notification scams',
-      ],
-      decliningPatterns: [
-        'Lottery scam emails',
-        'Nigerian prince emails',
-      ],
-      mostCommonTactics: [
-        'Pressure/urgency tactics',
-        'Authority impersonation',
-        'Too-good-to-be-true offers',
-      ],
-    };
   }
 
   generateInsights(communityStats, regionStats, patternTrends) {

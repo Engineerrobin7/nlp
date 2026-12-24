@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "Neurons",
+    "slug": "neurons-threat-detection",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0071E3"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.neurons.threatdetection",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Neurons needs camera access to scan videos for deepfake detection",
+        "NSMicrophoneUsageDescription": "Neurons needs microphone access to analyze audio for deepfake detection",
+        "NSPhotoLibraryUsageDescription": "Neurons needs photo library access to select media for analysis"
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0071E3"
+      },
+      "package": "com.neurons.threatdetection",
+      "permissions": [
+        "CAMERA",
+        "RECORD_AUDIO",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ],
+      "versionCode": 1
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-image-picker",
+      "expo-document-picker",
+      "expo-media-library"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+      }
+    }
+  }
+}

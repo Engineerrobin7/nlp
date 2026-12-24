@@ -44,50 +44,100 @@ interface AuthContextType {
   login: (email: string, pass: string) => Promise<void>;
   signup: (email: string, pass: string, name?: string) => Promise<void>;
   logout: () => void;
+  fetchHistory: () => Promise<void>;
 }
+
+const API_BASE = __DEV__ ? 'http://10.0.2.2:5002/api/v1' : 'https://your-production-api.com/api/v1';
+
+const api = axios.create({
+  baseURL: API_BASE,
+  timeout: 30000,
+  headers: { 'Content-Type': 'application/json' },
+});
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>({
-    _id: 'user_123',
-    email: 'user@neurons.ai',
-    name: 'Security Admin',
-    preferences: {
-      theme: 'light',
-      notifications: true,
-      scanning: true,
-    },
-  });
-  const [threatHistory, setThreatHistory] = useState<ThreatRecord[]>([
-    {
-      category: 'phishing',
-      severity: 'high',
-      confidence: 0.94,
-      rawText: 'Your account has been suspended. Verify your KYC immediately.',
-      createdAt: new Date().toISOString(),
-    },
-    {
-      category: 'bomb_threats',
-      severity: 'critical',
-      confidence: 1.0,
-      rawText: 'Building me bomb laga diya hai, 1 ghante me blast hoga.',
-      createdAt: new Date(Date.now() - 3600000).toISOString(),
-    },
-  ]);
+  const [user, setUser] = useState<User | null>(null);
+  const [threatHistory, setThreatHistory] = useState<ThreatRecord[]>([]);
   const [text, setText] = useState('');
   const [result, setResult] = useState<ClassificationResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  // Load user from storage on startup
+  useEffect(() => {
+    const loadUser = async () => {
+      try {
+        const stored = await getStoredUser();
+        if (stored) {
+          setUser(stored);
+          await fetchHistory();
+        }
+      } catch (err) {
+        console.error('Auth init error:', err);
+      } finally {
+        setAuthLoading(false);
+      }
+    };
+    loadUser();
+  }, []);
+
+  const getStoredUser = async (): Promise<User | null> => {
+    try {
+      const { AsyncStorage } = await import('@react-native-async-storage/async-storage');
+      const data = await AsyncStorage.getItem('neurons_user');
+      return data ? JSON.parse(data) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const storeUser = async (userData: User) => {
+    try {
+      const { AsyncStorage } = await import('@react-native-async-storage/async-storage');
+      await AsyncStorage.setItem('neurons_user', JSON.stringify(userData));
+    } catch (err) {
+      console.error('Store user error:', err);
+    }
+  };
+
+  const clearUser = async () => {
+    try {
+      const { AsyncStorage } = await import('@react-native-async-storage/async-storage');
+      await AsyncStorage.removeItem('neurons_user');
+    } catch (err) {
+      console.error('Clear user error:', err);
+    }
+  };
+
+  const fetchHistory = async () => {
+    if (!user) return;
+    try {
+      const res = await api.get('/threats', { params: { userId: user._id, limit: 50 } });
+      if (res.data.success && res.data.data) {
+        setThreatHistory(res.data.data.map((t: any) => ({
+          category: t.category,
+          severity: t.severity,
+          confidence: t.confidence,
+          rawText: t.text,
+          createdAt: t.createdAt,
+        })));
+      }
+    } catch (err) {
+      console.error('Fetch history error:', err);
+    }
+  };
 
   const onClassify = async (messageText: string) => {
     setLoading(true);
     try {
-      const response = await axios.post('/api/v1/classify/classify', {
+      const response = await api.post('/classify/classify', {
         text: messageText,
         context: { source_type: 'sms' },
       });
 
-      if (response.data && response.data.data) {
+      if (response.data?.success && response.data.data) {
         const d = response.data.data;
         const res: ClassificationResult = {
           category_id: d.category_id,
@@ -100,7 +150,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
         setResult(res);
 
-        // Add to history
+        // Add to local history immediately
         setThreatHistory((prev) => [
           {
             category: d.category_id,
@@ -111,9 +161,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           },
           ...prev,
         ]);
+
+        // Save to backend if user logged in
+        if (user) {
+          await api.post('/threats', {
+            userId: user._id,
+            category: d.category_id,
+            severity: d.severity,
+            confidence: d.confidence,
+            text: messageText,
+            metadata: { source_type: 'sms' },
+          });
+        }
       }
     } catch (err) {
       console.error('Classification request failed', err);
+      // Fallback to mock for offline
+      const fallback: ClassificationResult = {
+        category_id: 'unknown_threat',
+        displayName: 'Unknown Threat',
+        confidence: 0.5,
+        severity: 'medium',
+        isCriticalThreat: false,
+        explanation: 'Offline mode - limited analysis',
+        recommended_action: 'MONITOR',
+      };
+      setResult(fallback);
     } finally {
       setLoading(false);
     }
@@ -124,22 +197,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const login = async (email: string, pass: string) => {
-    // Auth logic placeholder
+    setLoading(true);
+    try {
+      const res = await api.post('/users/login', { email, password: pass });
+      if (res.data?.success && res.data.data) {
+        const userData: User = res.data.data;
+        setUser(userData);
+        await storeUser(userData);
+        await fetchHistory();
+      } else {
+        throw new Error(res.data?.error || 'Login failed');
+      }
+    } catch (err) {
+      console.error('Login error:', err);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
   };
 
   const signup = async (email: string, pass: string, name?: string) => {
-    // Signup logic placeholder
+    setLoading(true);
+    try {
+      const res = await api.post('/users/register', { email, password: pass, name });
+      if (res.data?.success && res.data.data) {
+        const userData: User = res.data.data;
+        setUser(userData);
+        await storeUser(userData);
+      } else {
+        throw new Error(res.data?.error || 'Signup failed');
+      }
+    } catch (err) {
+      console.error('Signup error:', err);
+      throw err;
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const logout = () => {
+  const logout = async () => {
     setUser(null);
+    setThreatHistory([]);
+    await clearUser();
   };
 
   return (
     <AuthContext.Provider
       value={{
         user,
-        loading,
+        loading: loading || authLoading,
         threatHistory,
         text,
         setText,
@@ -149,6 +255,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         signup,
         logout,
+        fetchHistory,
       }}
     >
       {children}
