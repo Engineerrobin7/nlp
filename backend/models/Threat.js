@@ -32,7 +32,13 @@ class Threat {
       errors.push(`Invalid severity. Must be one of: ${VALID_SEVERITIES.join(', ')}`);
     }
 
-    if (typeof threatData.confidence !== 'number' || threatData.confidence < 0 || threatData.confidence > 1) {
+    let conf = threatData.confidence;
+    if (typeof conf === 'number' && conf > 1 && conf <= 100) {
+      conf = conf / 100;
+      threatData.confidence = conf;
+    }
+
+    if (typeof conf !== 'number' || conf < 0 || conf > 1) {
       errors.push('Confidence must be a number between 0 and 1');
     }
 

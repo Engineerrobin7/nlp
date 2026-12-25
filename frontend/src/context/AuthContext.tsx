@@ -47,7 +47,7 @@ interface AuthContextType {
   fetchHistory: () => Promise<void>;
 }
 
-const API_BASE = __DEV__ ? 'http://10.0.2.2:5002/api/v1' : 'https://your-production-api.com/api/v1';
+const API_BASE = __DEV__ ? 'http://10.0.2.2:5000/api/v1' : 'https://your-production-api.com/api/v1';
 
 const api = axios.create({
   baseURL: API_BASE,
